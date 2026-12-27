@@ -103,6 +103,9 @@ const SAME_INPUT: &[(&str, &str)] = &[("GAME_MENU_RIGHT_AXIS_Y", "HUD_QUICK_SELE
 fn group_icon(text: &str) -> Option<u32> {
     let name = text.trim_start_matches('~');
     let name = &name[..name.find(['~', '|', ',']).unwrap_or(name.len())];
+    if name.eq_ignore_ascii_case("INPUTHC_0xf5139d55") {
+        truekeys_controls::runtime::note_photo_hint();
+    }
     let icon = GROUP_ICONS.iter().find(|(t, _)| t.eq_ignore_ascii_case(name)).map(|&(_, i)| i)?;
     Some(if icon == ARROWS_UD_ICON { style_switch_icon(truekeys_controls::runtime::wheel_open()) } else { icon })
 }
@@ -215,9 +218,9 @@ fn refresh(st: &mut State) {
         st.ini_stamp = stamp;
         if let Some(bytes) = fs::read(INI, 1 << 20) {
             let (cfg, notes) = Config::parse(&String::from_utf8_lossy(&bytes));
-            log::line(format_args!("settings: {INI} read ({} problem lines)", notes.len()));
             // truekeys.log only with `log = on` (the run log follows the same setting).
             log::set_enabled(cfg.log || cfg.log_reads);
+            log::line(format_args!("settings: {INI} read ({} problem lines)", notes.len()));
             st.cfg = cfg;
             set_walk_stick_icons(st);
             changed = true;
@@ -489,9 +492,11 @@ fn key_now(st: &State, action: &str) -> Option<u16> {
 }
 
 /// Axes whose prompt shows both keys side by side (negative, then positive): the stash's
-/// horizontal axis and the claw's arm.
+/// horizontal axis, the claw arm and the grate cutter.
 fn stash_axis_icons(st: &State, action: &str) -> Option<[u32; 2]> {
-    if !icons::is_paired_axis(action) {
+    if st.state == "foot" && action == "MOVE_LR" {
+        truekeys_controls::runtime::note_grate_prompt(action);
+    } else if !icons::is_paired_axis(action) {
         return None;
     }
     let [left, right] = icons::axis_keys(&st.cfg, st.state, action)?;
@@ -576,6 +581,12 @@ fn pad_icon(icon: u32) -> u32 {
 
 /// The keycap icon for `action` in the current state (None: no key, or no keycap for it).
 fn keycap_for(st: &mut State, action: &str, token: &str) -> Option<u32> {
+    if st.state == "foot" && action == "ATTACK" {
+        truekeys_controls::runtime::note_grate_prompt(action);
+    }
+    if st.state == "foot" && !token.contains(',') {
+        truekeys_controls::runtime::note_door_hint(action);
+    }
     if icons::fishing_reel_hint(token) {
         log_once("fishing reel hint", format_args!("keycaps: fishing reel {token} -> scroll icon {SCROLL_ICON}"));
         return Some(SCROLL_ICON);
