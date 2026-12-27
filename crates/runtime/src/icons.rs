@@ -24,36 +24,23 @@ const STICK_ICONS: [u32; 18] = [12, 13, 14, 15, 17, 18, 19, 20, 58, 21, 22, 23, 
 /// The library's left-stick pictures with Z Q S D on them (tools/build_icon_library.py ZQSD_BASE):
 /// the game's numbers hold W A S D ones.
 pub const ZQSD_BASE: u32 = 5000;
-/// Multi-direction left-stick pictures for the US Dvorak walk keys (comma, A, O, E).
-pub const DVORAK_BASE: u32 = 6000;
 /// The left-stick icons with walk keys on them: one way (up, down, left, right), then several.
 const WALK_STICKS: [u32; 9] = [12, 13, 14, 15, 17, 18, 19, 20, 58];
 /// The walk keys (up, down, left, right) the library has stick pictures for: the game's numbers
 /// show W A S D, ZQSD_BASE + the number Z Q S D (AZERTY: keys follow the label).
 const WASD: [Option<u16>; 4] = [Some(0x57), Some(0x53), Some(0x41), Some(0x44)];
-const DVORAK: [Option<u16>; 4] = [Some(0xBC), Some(0x4F), Some(0x41), Some(0x45)];
 const ZQSD: [Option<u16>; 4] = [Some(0x5A), Some(0x53), Some(0x51), Some(0x44)];
-
-/// Older libraries have no Dvorak symbols. Require each full exported class name.
-pub fn has_dvorak_sticks(lib: &[u8]) -> bool {
-    WALK_STICKS[4..].iter().all(|n| {
-        let class = alloc::format!("platform_xbsx.input_icons.Main_Button_{}\0", DVORAK_BASE + n);
-        lib.windows(class.len()).any(|w| w == class.as_bytes())
-    })
-}
 
 /// The picture for a left-stick icon while the keyboard is in use, from the player's walk keys
 /// (`Config::walk_keys`): W A S D keep the game's number, Z Q S D get the library's Z Q S D
 /// pictures (when it has them). Any other walk keys: a one-way icon gets that key's keycap; the
-/// icons for several ways use the Dvorak art for comma A O E, otherwise keep W A S D.
-pub fn walk_stick_icon(icon: u32, walk: [Option<u16>; 4], keycaps: &[u16], zqsd_pictures: bool, dvorak_pictures: bool) -> u32 {
+/// icons for several ways keep W A S D (no picture for those keys).
+pub fn walk_stick_icon(icon: u32, walk: [Option<u16>; 4], keycaps: &[u16], zqsd_pictures: bool) -> u32 {
     let Some(at) = WALK_STICKS.iter().position(|&n| n == icon) else { return icon };
     if walk == WASD {
         icon
     } else if walk == ZQSD && zqsd_pictures {
         ZQSD_BASE + icon
-    } else if at >= 4 && walk == DVORAK && dvorak_pictures {
-        DVORAK_BASE + icon
     } else if at < 4 {
         walk[at].and_then(|key| keycaps.iter().position(|&c| c == key)).map_or(icon, |i| KEYCAP_BASE + i as u32)
     } else {
@@ -256,25 +243,6 @@ pub fn key_for_action(cfg: &Config, state: &str, action: &str) -> Option<u16> {
         }
     }
     let native = cfg.keybind.iter().find(|(n, _)| n == action).map(|&(_, k)| k)?;
-    // The tractor tutorial labels the action COVER, but the car reads
-    // VEH_CAR_ATTACK. Never advertise the radio key as the attack key.
-    // Leave explicit COVER bindings and other states alone.
-    if state == "car" && action == "COVER" {
-        let chain = cfg.chain(state, false);
-        let radio = cfg.lookup(&chain, native).is_some_and(|targets| {
-            targets.iter().any(|t| matches!(&t.what, What::Layer(layer) if layer == "radio"))
-        });
-        if radio {
-            if let Some(key) = key_for_action(cfg, state, "VEH_CAR_ATTACK") {
-                // A custom layer may have replaced the native attack key too.
-                if key != native && cfg.lookup(&chain, key).is_none_or(|targets| {
-                    targets.iter().any(|t| matches!(&t.what, What::Action(n, _, v) if n == "VEH_CAR_ATTACK" && *v > 0.0))
-                }) {
-                    return Some(key);
-                }
-            }
-        }
-    }
     // The observation sequence keeps the passenger state. Mirror the
     // conditional wheel route for its zoom prompts, without relabelling
     // regular passenger controls or the player's custom wheel bindings.
@@ -456,80 +424,26 @@ mod tests {
         let qwerty = Config::parse(include_str!("../../../config/truekeys.ini")).0;
         let wasd = qwerty.walk_keys();
         for n in WALK_STICKS {
-            assert_eq!(walk_stick_icon(n, wasd, &keycaps, true, true), n, "{n}");
+            assert_eq!(walk_stick_icon(n, wasd, &keycaps, true), n, "{n}");
         }
         // AZERTY: walking on Z Q S D.
         let azerty = Config::parse("[foot]\nZ = MOVE_UP_ONLY\nQ = MOVE_LR*-1\nS = MOVE_DOWN_ONLY\nD = MOVE_LR\n").0;
         let zqsd = azerty.walk_keys();
         assert_eq!(zqsd, ZQSD);
         for n in WALK_STICKS {
-            assert_eq!(walk_stick_icon(n, zqsd, &keycaps, true, true), ZQSD_BASE + n, "{n}");
+            assert_eq!(walk_stick_icon(n, zqsd, &keycaps, true), ZQSD_BASE + n, "{n}");
         }
         // An older library without the Z Q S D pictures: the one-way icons get the keycaps.
-        assert_eq!(walk_stick_icon(12, zqsd, &keycaps, false, false), cap(0x5A));
-        assert_eq!(walk_stick_icon(14, zqsd, &keycaps, false, false), cap(0x51));
+        assert_eq!(walk_stick_icon(12, zqsd, &keycaps, false), cap(0x5A));
+        assert_eq!(walk_stick_icon(14, zqsd, &keycaps, false), cap(0x51));
         // Other walk keys (E S D F): one-way icons get those keycaps, the rest stay.
         let esdf = [Some(0x45), Some(0x44), Some(0x53), Some(0x46)];
-        assert_eq!([12, 13, 14, 15].map(|n| walk_stick_icon(n, esdf, &keycaps, true, true)), [cap(0x45), cap(0x44), cap(0x53), cap(0x46)]);
-        assert_eq!(walk_stick_icon(17, esdf, &keycaps, true, true), 17);
+        assert_eq!([12, 13, 14, 15].map(|n| walk_stick_icon(n, esdf, &keycaps, true)), [cap(0x45), cap(0x44), cap(0x53), cap(0x46)]);
+        assert_eq!(walk_stick_icon(17, esdf, &keycaps, true), 17);
         // Not a left-stick icon with keys on it: unchanged.
         for icon in [26, 30, 1004, 2000] {
-            assert_eq!(walk_stick_icon(icon, zqsd, &keycaps, true, true), icon);
+            assert_eq!(walk_stick_icon(icon, zqsd, &keycaps, true), icon);
         }
-    }
-
-    #[test]
-    fn dvorak_sticks_require_all_five_export_names() {
-        let mut exports = Vec::new();
-        for n in [6017, 6018, 6019, 6020, 60580, 6058] {
-            assert!(!has_dvorak_sticks(&exports));
-            exports.extend_from_slice(alloc::format!("platform_xbsx.input_icons.Main_Button_{n}\0").as_bytes());
-        }
-        assert!(has_dvorak_sticks(&exports));
-    }
-
-    #[test]
-    fn dvorak_multi_direction_prompts_follow_the_actual_walk_keys() {
-        let (cfg, notes) = Config::parse("[foot]\nComma = MOVE_UP_ONLY\nO = MOVE_DOWN_ONLY\nA = MOVE_LR*-1\nE = MOVE_LR\n");
-        assert!(notes.is_empty(), "{notes:?}");
-        let walk = cfg.walk_keys();
-        let caps = [0xBC, 0x4F, 0x41, 0x45];
-        assert_eq!(walk, caps.map(Some));
-        for icon in [17, 18, 19, 20, 58] {
-            assert_eq!(walk_stick_icon(icon, walk, &caps, false, true), DVORAK_BASE + icon);
-            assert_eq!(walk_stick_icon(icon, walk, &caps, true, false), icon);
-        }
-        for (i, icon) in [12, 13, 14, 15].into_iter().enumerate() {
-            assert_eq!(walk_stick_icon(icon, walk, &caps, true, true), KEYCAP_BASE + i as u32);
-        }
-        for icon in [21, 30, 1004, 2000] {
-            assert_eq!(walk_stick_icon(icon, walk, &caps, true, true), icon);
-        }
-    }
-
-    #[test]
-    fn car_cover_hint_follows_the_attack_key_when_radio_owns_the_foot_key() {
-        let ini = include_str!("../../../config/truekeys.ini");
-        let (cfg, notes) = Config::parse(ini);
-        assert!(notes.is_empty());
-        let hint = |c: &Config, state: &str| key_for_action(c, state, "COVER");
-        assert_eq!(hint(&cfg, "car"), key_code("Mouse1"));
-        for other in ["foot", "passenger", "heli", "plane", "motorbike", "menu"] {
-            assert_eq!(hint(&cfg, other), key_code("Q"), "{other}");
-        }
-        let alternate = ini.replacen("Mouse1 = VEH_ATTACK VEH_CAR_ATTACK", "Mouse4 = VEH_ATTACK VEH_CAR_ATTACK", 1);
-        assert_eq!(hint(&Config::parse(&alternate).0, "car"), key_code("Mouse4"));
-        let car = |action: &str| {
-            let ini = ini.replacen("[car : vehicle]", &alloc::format!("[car : vehicle]\n{action}"), 1);
-            let (cfg, notes) = Config::parse(&ini);
-            assert!(notes.is_empty(), "{notes:?}");
-            hint(&cfg, "car")
-        };
-        assert_eq!(car("P = VEH_CAR_ATTACK"), key_code("P"));
-        assert_eq!(car("T = COVER"), key_code("T"));
-        assert_eq!(car("Q ="), key_code("Q"));
-        assert_eq!(car("Q = VEH_HORN"), key_code("Q"));
-        assert_eq!(car("Mouse1 = VEH_HORN"), key_code("Q"));
     }
 
     #[test]

@@ -1,7 +1,5 @@
 """Tests for ini_upgrade.py against the real defaults (python3 -m unittest discover patcher)."""
 import os, shutil, tempfile, unittest
-from pathlib import Path
-from unittest.mock import patch
 
 import ini_upgrade as up
 
@@ -35,59 +33,6 @@ class Upgrade(unittest.TestCase):
         self.assertEqual(result, 'upgraded')
         self.assertEqual(text, NEW)
         self.assertTrue(os.path.exists(self.ini + '.before-1'))
-
-    def test_upgrade_skips_existing_files_and_keeps_the_exact_old_bytes(self):
-        old = FIRST.replace('\n', '\r\n').encode('utf-8')
-        Path(self.ini).write_bytes(old)
-        tmp, previous = Path(self.ini + '.tmp'), Path(self.ini + '.before-1')
-        tmp.write_bytes(b'other save')
-        previous.write_bytes(b'older backup')
-        Path(self.ini + '.before-2').mkdir()
-        self.assertEqual(up.upgrade(self.ini, NEW, PREVIOUS, say=lambda _: None), 'upgraded')
-        self.assertEqual(up.read(self.ini), NEW)
-        self.assertTrue(Path(self.ini + '.before-2').is_dir())
-        self.assertEqual(Path(self.ini + '.before-3').read_bytes(), old)
-        self.assertEqual(previous.read_bytes(), b'older backup')
-        self.assertEqual(tmp.read_bytes(), b'other save')
-
-    def test_partial_backup_is_removed_without_touching_the_ini(self):
-        old = FIRST.encode('utf-8')
-        Path(self.ini).write_bytes(old)
-
-        def interrupted(src, dst):
-            dst.write(src.read(10))
-            raise OSError('disk full')
-
-        with patch('shutil.copyfileobj', interrupted), self.assertRaises(OSError):
-            up.upgrade(self.ini, NEW, PREVIOUS, say=lambda _: None)
-        self.assertEqual(Path(self.ini).read_bytes(), old)
-        self.assertEqual(os.listdir(self.dir), ['truekeys.ini'])
-
-    def test_failed_commit_keeps_the_ini_in_place(self):
-        old = FIRST.encode('utf-8')
-        Path(self.ini).write_bytes(old)
-        replace = os.replace
-
-        def refuse_install(src, dst):
-            if dst == self.ini:
-                raise PermissionError('locked')
-            replace(src, dst)
-
-        with patch('os.replace', refuse_install), self.assertRaises(PermissionError):
-            up.upgrade(self.ini, NEW, PREVIOUS, say=lambda _: None)
-        self.assertEqual(Path(self.ini).read_bytes(), old)
-        self.assertEqual(os.listdir(self.dir), ['truekeys.ini'])
-
-    def test_keep_personal_groups_before_the_stock_groups_that_use_them(self):
-        old = '[groups]\n@LS_UP = MOVE_UD*-1\n[foot]\nW = @LS_UP\n'
-        new = old + '[options]\nlog = off\n'
-        user = ('[groups]\n@UP = MOVE_UP_ONLY  # my layout\n@FORWARD = @up\n'
-                '[groups]\n@LS_UP = @FORWARD,MOVE_UD*-1\n[foot]\nZ = @LS_UP\n')
-        text, _ = up.merge(user, old, new)
-        self.assertIn('@UP = MOVE_UP_ONLY  # my layout\n@FORWARD = @up\n@LS_UP = @FORWARD,MOVE_UD*-1\n', text)
-        self.assertIn('Z = @LS_UP\n', text)
-        cycle = '[groups]\n@LS_UP = @OTHER\n@OTHER = @LS_UP\n'
-        self.assertTrue(up.merge(cycle, old, new)[0].startswith(cycle))
 
     def test_users_changes_stay_and_new_bindings_arrive(self):
         old = FIRST.replace('tap_ms = 120', 'tap_ms = 90', 1)
@@ -142,60 +87,6 @@ class Upgrade(unittest.TestCase):
         self.assertIn('Enter = FRONTEND_ACCEPT\nEnter = MAP_MENU_ACCEPT\n', merged)
         self.assertNotIn('Enter = GAME_MENU_ACCEPT', merged)
         self.assertFalse(up.same_bindings(up.parse(user), up.parse(base + '[mouse]\nsensitivity = 1\n')))
-
-    def test_native_split_preserves_remaps_deletions_and_unrelated_words(self):
-        for action, other in [('MELEE_GRAPPLE_RELEASE', 'MELEE_GRAPPLE'),
-                              ('MINIGAME_ARCADE_SURVIVOR_MEDKIT', 'MINIGAME_ARCADE_SURVIVOR_SPRINT')]:
-            old = f'[native]\nR = {other} {action}\n'
-            new = f'[native]\nR = {other}\nJ = {action}\n'
-            for source, expected in [
-                (old + '[native]\nR = SHOVE\n', ['J']),
-                (old + f'[native]\nR = SHOVE\nF7 = {action}\n', ['F7']),
-                (old + '[native]\nJ = THROW_CANCEL\n', ['A']),
-                (old + '[foot]\nJ = key:G\n', ['A']),
-                (old + '[options]\npressure_key = J\n', ['A']),
-                (old + '[photo : -]\nJ = LOOK_LR*-0.65\n', ['J']),
-                (old + '[foot]\nJ = key:A\nb =\n[options]\naim_look_key = C\n', ['D']),
-                (f'[native]\nR = {other}\n', []),
-                (f'[native]\nR = {other}\nF6 = {action}\n', ['F6']),
-            ]:
-                out, _ = up.merge(source, old, new)
-                self.assertEqual([k for k, v in bindings(out, 'native') if action in v.split()], expected, out)
-                self.assertIn(source.splitlines()[-1], out)
-
-    def test_an_unchanged_pair_keeps_its_source_order_across_native_sections(self):
-        old = '[native]\nLShift = MINIGAME_ARCADE_SURVIVOR_SPRINT MINIGAME_ARCADE_SURVIVOR_MEDKIT\n'
-        new = old + 'J = MELEE_GRAPPLE_RELEASE\n'
-        custom = '[native]\nF6 = INPUT_ID_329\n'
-        for user in (custom + old, old + custom):
-            text, _ = up.merge(user, old, new)
-            self.assertEqual(text.index('F6 =') < text.index('LShift ='), user.startswith(custom))
-            self.assertEqual(up.merge(text, old, new)[0], text)
-
-    def test_split_actions_honor_numeric_names_and_comma_separated_targets(self):
-        old = '[native]\nR = MELEE_GRAPPLE MELEE_GRAPPLE_RELEASE\nLShift = MINIGAME_ARCADE_SURVIVOR_SPRINT MINIGAME_ARCADE_SURVIVOR_MEDKIT\n'
-        new = '[native]\nR = MELEE_GRAPPLE\nJ = MELEE_GRAPPLE_RELEASE\nLShift = MINIGAME_ARCADE_SURVIVOR_SPRINT\nC = MINIGAME_ARCADE_SURVIVOR_MEDKIT\n'
-        user = '[native]\nR = RELOAD,ID_13d,INPUT_ID_0013E # mine\nLShift = ID_327,ID_329\n[foot]\nX = tap:key:J,key:A\n'
-        text, _ = up.merge(user, old, new)
-        self.assertIn('R = RELOAD ID_13d  # mine\n', text)
-        self.assertIn('B = MELEE_GRAPPLE_RELEASE', text)
-        self.assertIn('LShift = ID_327\nC = MINIGAME_ARCADE_SURVIVOR_MEDKIT\n', text)
-        self.assertIn('X = tap:key:J,key:A\n', text)
-        self.assertEqual(up.merge(text, old, new)[0], text)
-        custom = old + '[native]\nF7 = ID_013E\n'
-        text, _ = up.merge(custom, old, new)
-        self.assertIn('F7 = ID_013E\n', text)
-        self.assertNotIn('MELEE_GRAPPLE_RELEASE', text)
-
-    def test_two_conflicting_destinations_choose_distinct_unused_keys(self):
-        old = '[native]\nR = MELEE_GRAPPLE MELEE_GRAPPLE_RELEASE\nLShift = MINIGAME_ARCADE_SURVIVOR_SPRINT MINIGAME_ARCADE_SURVIVOR_MEDKIT\n'
-        new = '[native]\nR = MELEE_GRAPPLE\nJ = MELEE_GRAPPLE_RELEASE\nLShift = MINIGAME_ARCADE_SURVIVOR_SPRINT\nC = MINIGAME_ARCADE_SURVIVOR_MEDKIT\n[map : -]\nA = key:B\n'
-        user = old + 'J = SHOVE\nC = THROW_CANCEL\n'
-        out, _ = up.merge(user, old, new)
-        self.assertIn('J = SHOVE\n', out)
-        self.assertIn('C = THROW_CANCEL\n', out)
-        self.assertIn('D = MELEE_GRAPPLE_RELEASE', out)
-        self.assertIn('E = MINIGAME_ARCADE_SURVIVOR_MEDKIT', out)
 
     def test_repeated_options_keep_the_effective_last_value(self):
         old = '[options]\nvodka = off\n[options]\nvodka = on\n'

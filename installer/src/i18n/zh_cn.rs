@@ -1,16 +1,6 @@
 // Display-only messages. English is the source/fallback; unknown strings are never rewritten.
 pub(super) fn text(en: &str) -> &str {
     match en {
-        "The waiting bindings are damaged or belong to another folder." => "待写入的键位已损坏或属于其他目录。",
-        "Finish saving or undo your changes in Bindings before switching folders." => "请先在“键位”中保存或撤销更改，再切换游戏目录。",
-        "The preset no longer matches and was deselected. Review your bindings before saving again." => "预设内容与原文件不符，已取消选中。请核对键位后重新保存。",
-        "Another window changed the app settings." => "另一窗口已更改应用设置。",
-        "The preset changed outside the app." => "预设已被其他程序修改。",
-        "The waiting bindings changed outside the app." => "待写入的键位已被其他程序修改。",
-        "The game restarted or truekeys.ini changed. The waiting bindings have been kept for review." => "游戏已重启或 truekeys.ini 已更改。待写入的键位已保留，请核对。",
-        "Open for review" => "打开检查",
-        "The waiting bindings were not applied. Review them before saving to this file." => "待写入的键位尚未应用。请先核对，再保存到此文件。",
-        "An older pending.ini has no recorded game folder. Check the destination before saving." => "旧版 pending.ini 未记录游戏目录。请先核对目标文件，再保存。",
         "missing active section" => "找不到当前配置段",
         "No unused function key is available for a safe swap; neither binding was changed." => "没有空闲功能键可供安全交换。原有两个键位均未更改。",
         " It is set up for PengVIn and VODKA too." => "同时已设为兼容 PengVIn 和 VODKA。",
@@ -40,9 +30,6 @@ pub(super) fn text(en: &str) -> &str {
         "Adds a second file and switches PengVIn's own keyboard and mouse mode off in its config.toml." => "添加第二个文件，并在 config.toml 中关闭 PengVIn 自带的键鼠模式。",
         "Aim layer" => "瞄准键位层",
         "Aiming" => "瞄准",
-        "Use the numpad" => "使用小键盘",
-        "Use IJKL" => "使用 IJKL",
-        "Only this aircraft. I/K for pitch, J/L for roll." => "仅修改当前飞行器。I/K 控制俯仰，J/L 控制横滚。",
         "Aircraft pitch down" => "飞行器低头",
         "Aircraft pitch up" => "飞行器抬头",
         "Aircraft roll left" => "飞行器向左滚转",
@@ -104,8 +91,6 @@ pub(super) fn text(en: &str) -> &str {
         "GTA V / FPS style" => "GTA V／FPS 风格",
         "Game closed" => "游戏未运行",
         "Game folder" => "游戏目录",
-        "Waiting for game" => "等待游戏响应",
-        "Waiting for game updates. This can happen during loading." => "正在等待游戏更新状态。加载期间可能会出现这种情况。",
         "Game running" => "游戏运行中",
         "Game" => "游戏",
         "Give this key another action here" => "为当前状态下的此键添加一个动作",
@@ -270,11 +255,6 @@ pub(super) fn text(en: &str) -> &str {
         "Settings" => "设置",
         "Shared preset" => "共享预设",
         "Show the issues" => "查看问题",
-        "Follow game" => "跟随游戏",
-        "Highlight keys" => "高亮按键",
-        "Includes unbound keys while the game has focus." => "游戏窗口获得焦点时，也会显示未绑定的按键。",
-        "Live" => "实时",
-        "Show the US Dvorak keyboard diagram" => "显示美式 Dvorak 键盘图",
         "Show the numpad" => "显示数字小键盘",
         "Show unnamed and unusable actions" => "显示未命名及无效动作",
         "Show" => "展开",
@@ -412,8 +392,6 @@ pub(super) fn text(en: &str) -> &str {
 
 // Format strings are literals, so rustc checks both languages with the same argument types.
 macro_rules! zh_format {
-    ("Couldn't read the waiting bindings ({e}).") => { "无法读取待写入的键位（{e}）。" };
-    ("Couldn't save the waiting bindings ({e}).") => { "无法保存待写入的键位（{e}）。" };
     ("couldn't read truekeys.ini first ({e}); nothing was written") => { "无法读取现有 truekeys.ini（{e}），未写入任何内容" };
     ("Couldn't read the backup ({e}).") => { "无法读取备份（{e}）。" };
     ("{aliases} alias{} still point at {from}, which keeps other actions") => { "{aliases} 处别名仍指向 {from}，该按键仍有其他动作{:.0}" };
@@ -512,7 +490,6 @@ macro_rules! zh_format {
     ("line {}: unknown action {w} (the game skips this word)") => { "第 {} 行：未知动作 {w}（游戏会跳过此项）" };
     ("line {}: unknown key \"{}\" (the game skips this line)") => { "第 {} 行：未知按键 {}（游戏会跳过此行）" };
     ("line {}: {e} (the game skips this word)") => { "第 {} 行：{e}（游戏会跳过此项）" };
-    ("Check {num} and {letter}. A key is in use or the flight controls were customized. Nothing changed.") => { "请检查 {num} 和 {letter}。按键已占用或飞行操作已自定义，未做任何更改。" };
     ("no [{name}] section") => { "没有 [{name}] 配置段" };
     ("no [{section}] section in this file") => { "文件中没有 [{section}] 配置段" };
     ("no preset {id}") => { "没有预设 {id}" };
@@ -531,7 +508,6 @@ macro_rules! zh_format {
     ("the new key for {} (now {})") => { "为 {} 设置新按键（当前：{}）" };
     ("this file has no [{own}] section") => { "文件中没有 [{own}] 配置段" };
     ("toggle: does not combine with tap:/short:/hold: ({word})") => { "toggle: 不能与 tap:/short:/hold: 同时使用（{word}）" };
-    ("Update truekeys to restore the matching key icons ({game}).{pengvin}") => { "更新 truekeys 以恢复配套的按键图标（{game}）。{pengvin}" };
     ("truekeys is installed and up to date ({game}).{pengvin}") => { "已安装当前版本的 truekeys（{game}）。{pengvin}" };
     ("unknown action {name}") => { "未知动作 {name}" };
     ("unknown group @{g}") => { "未知组 @{g}" };

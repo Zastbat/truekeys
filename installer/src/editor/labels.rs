@@ -69,11 +69,6 @@ impl ControlDef {
     pub fn label(&self) -> String {
         prettify(self.words[0])
     }
-
-    /// Enter and exit share an editable control, but the active action decides the label.
-    pub(super) fn label_for(&self, action: &str) -> String {
-        if action == "VEH_EXIT" { prettify(action) } else { self.label() }
-    }
 }
 
 use Category::*;
@@ -83,15 +78,12 @@ pub static CONTROLS: &[ControlDef] = &[
     c("jump", Move, &["JUMP"], Some("foot")),
     c("crouch", Move, &["DUCK", "DIVE"], None),
     c("rest", Action, &["DYNAMIC_REST_SCENARIO"], None),
-    // They share a default key, but each page can reset only its own sprint.
-    c("sprint", Move, &["SPRINT"], None),
-    c("pushbike_sprint", Move, &["VEH_PUSHBIKE_SPRINT_ALT"], None),
+    c("sprint", Move, &["SPRINT", "VEH_PUSHBIKE_SPRINT_ALT"], None),
     c("enter_exit", Vehicle, &["ENTER", "QUICK_SWAP_WEAPON", "PARACHUTE_DETACH", "VEH_EXIT"], Some("foot")),
     c("interact", Action, &["CONTEXT", "CONTEXT_Y", "LOOT", "TALK", "INTERACT_LOCKON_Y", "DYNAMIC_SCENARIO"], Some("foot")),
     c("pickup", Action, &["PICKUP"], None),
     c("cover", Action, &["COVER"], None),
-    c("reload", Combat, &["RELOAD", "MELEE_FIRE", "MELEE_FIRE_HOLD_ON", "MELEE_GRAPPLE", "MELEE_GRAPPLE_HOLD_ON", "MELEE_GRAPPLE_AUTO_GRAB"], None),
-    c("grapple_release", Combat, &["MELEE_GRAPPLE_RELEASE"], None),
+    c("reload", Combat, &["RELOAD", "MELEE_FIRE", "MELEE_FIRE_HOLD_ON", "MELEE_GRAPPLE", "MELEE_GRAPPLE_HOLD_ON", "MELEE_GRAPPLE_AUTO_GRAB", "MELEE_GRAPPLE_RELEASE"], None),
     c("wheel", Combat, &["OPEN_WHEEL_MENU", "ID_34B"], None),
     c("throw", Combat, &["QUICK_THROW", "QUICK_THROW_AIM"], None),
     c("detonate", Combat, &["DETONATE"], None),

@@ -85,17 +85,35 @@ pub(crate) fn share_latched(last_block: usize, block: usize, dt_us: u64, last_ms
     dt_us < 1_500 || (engine_ms != 0 && engine_ms == last_ms && dt_us < 50_000)
 }
 
-/// Each native look block supplies its own horizontal and vertical zoom factors.
-fn native_zoom(enabled: bool, factor: f32) -> f32 {
-    if enabled && factor.is_finite() && (0.02..=2.0).contains(&factor) { factor } else { 1.0 }
+// Exact trampoline emitted by PengVIn 0.3.3, crates/rico/src/turn.rs::install
+// (upstream 868b0c824a88fde6517187d9b02a0397a2e3ffbc). The two movabs immediates
+// vary with the mapped title base and host code address respectively.
+const PENGVIN_AGGREGATOR_BYTES: usize = 41;
+fn pengvin_aggregator_callback(code: &[u8; PENGVIN_AGGREGATOR_BYTES], stock: usize) -> Option<usize> {
+    if code[..10] != [0x53, 0x48, 0x89, 0xcb, 0x48, 0x83, 0xec, 0x20, 0x48, 0xb8]
+        || u64::from_le_bytes(code[10..18].try_into().ok()?) as usize != stock
+        || code[18..25] != [0xff, 0xd0, 0x48, 0x89, 0xd9, 0x48, 0xb8]
+        || code[33..] != [0xff, 0xd0, 0x48, 0x83, 0xc4, 0x20, 0x5b, 0xc3]
+    {
+        return None;
+    }
+    let callback = u64::from_le_bytes(code[25..33].try_into().ok()?) as usize;
+    (callback >= 0x10000 && callback >> 47 == 0 && callback != stock).then_some(callback)
 }
+
+fn call_target(at: usize, code: [u8; 5]) -> Option<usize> {
+    if code[0] != 0xe8 { return None; }
+    let displacement = i32::from_le_bytes(code[1..].try_into().ok()?);
+    at.checked_add(5)?.checked_add_signed(displacement as isize)
+}
+
 
 #[cfg(not(test))]
 pub use imp::*;
 
 #[cfg(not(test))]
 mod imp {
-use super::{AtomicPair, native_zoom, share_latched};
+use super::{AtomicPair, share_latched, PENGVIN_AGGREGATOR_BYTES, pengvin_aggregator_callback, call_target};
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 
@@ -156,16 +174,8 @@ pub fn set_focused(focused: bool) {
     let focused = focused && !crate::overlay::on();
     let was = RAW_FOCUSED.swap(focused, Ordering::Relaxed);
     if was && !focused {
-        discard_motion();
-        // A window can lose and regain focus between two input frames.
-        FOCUS_LOST.store(true, Ordering::Release);
+        RAW_DELTA.clear();
     }
-}
-
-/// Discard both pending look movement and the counts used to wake the keyboard.
-pub fn discard_motion() {
-    RAW_DELTA.clear();
-    MOVED.store(0, Ordering::Relaxed);
 }
 
 /// Returns `(state, thread_events)` where state is 0=idle, 1=starting, 2=active, 3=fallback.
@@ -363,12 +373,8 @@ pub fn add_counts(dx: i32, dy: i32) {
 /// the counts themselves: tells the step that the mouse is in use (device.rs).
 static MOVED: AtomicU32 = AtomicU32::new(0);
 
-static FOCUS_LOST: AtomicBool = AtomicBool::new(false);
-
-/// Return motion since the last step and whether the wake interval was interrupted.
-pub fn take_moved() -> (u32, bool) {
-    let interrupted = FOCUS_LOST.swap(false, Ordering::Acquire);
-    (MOVED.swap(0, Ordering::Relaxed), interrupted)
+pub fn take_moved() -> u32 {
+    MOVED.swap(0, Ordering::Relaxed)
 }
 
 /// Mouse counts since the last call.
@@ -457,8 +463,6 @@ pub static NATIVE_ON: core::sync::atomic::AtomicBool = core::sync::atomic::Atomi
 /// Radians per count (f32 bits), sensitivities included; and y inverted.
 pub static NATIVE_SCALE: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 pub static NATIVE_INVERT: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
-/// Whether the mouse delta follows the current camera's zoom (the default).
-pub static NATIVE_ZOOM_SCALE: AtomicBool = AtomicBool::new(true);
 /// Vertical turn speed relative to horizontal (f32 bits; `[mouse] vertical_sensitivity`).
 pub static NATIVE_Y_FACTOR: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0x3F80_0000);
 /// `[mouse] no_coast`: after each look update, the look block's stick-ramp node (`block + 0x340`,
@@ -556,6 +560,25 @@ unsafe extern "system" fn look_pull(block: usize, flag: usize) -> u64 {
     let to = if bypass != 0 && BYPASS_ON.load(Ordering::Relaxed) { bypass } else { base + LOOK_PULL as usize };
     let orig: unsafe extern "system" fn(usize, usize) -> u64 = core::mem::transmute(to);
     let r = orig(block, flag);
+    apply_native_look(block, r, base)
+}
+
+// PengVIn 0.3.3 owns the orbit camera's aggregator even with keyboard_mouse=false.
+// Preserve its checked wrapper rather than replacing it or falling back to Direct.
+// The first-person call still uses the ordinary look_pull above.
+static PENGVIN_AGGREGATOR: AtomicUsize = AtomicUsize::new(0);
+
+unsafe extern "system" fn look_pull_pengvin(block: usize, flag: usize) -> u64 {
+    let base = LOOK_BASE.load(Ordering::Acquire);
+    let target = PENGVIN_AGGREGATOR.load(Ordering::Acquire);
+    // This target was read from the original call and checked against PengVIn's
+    // known aggregator wrapper before its call was redirected. It lives for the session.
+    let orig: unsafe extern "system" fn(usize, usize) -> u64 = core::mem::transmute(target);
+    let r = orig(block, flag);
+    apply_native_look(block, r, base)
+}
+
+unsafe fn apply_native_look(block: usize, r: u64, base: usize) -> u64 {
     if block < 0x10000 || block & 3 != 0 {
         return r;
     }
@@ -603,8 +626,10 @@ unsafe extern "system" fn look_pull(block: usize, flag: usize) -> u64 {
     }
     let scale = f32::from_bits(NATIVE_SCALE.load(Ordering::Relaxed));
     let b = block as *mut u8;
-    let enabled = NATIVE_ZOOM_SCALE.load(Ordering::Relaxed);
-    let zoom = |o: usize| native_zoom(enabled, b.add(o).cast::<f32>().read_unaligned());
+    let zoom = |o: usize| {
+        let z = b.add(o).cast::<f32>().read_unaligned();
+        if z.is_finite() && (0.02..=2.0).contains(&z) { z } else { 1.0 }
+    };
     let ydir = if NATIVE_INVERT.load(Ordering::Relaxed) { 1.0 } else { -1.0 };
     let dh = -(dx as f32) * scale * zoom(0x30);
     let dp = ydir * dy as f32 * scale * zoom(0x34) * f32::from_bits(NATIVE_Y_FACTOR.load(Ordering::Relaxed));
@@ -628,6 +653,73 @@ pub fn look_sites() -> [host::hooks::CallSite; 2] {
 
 pub fn set_look_base(base: usize) {
     LOOK_BASE.store(base, Ordering::Release);
+}
+
+fn read_call(at: usize) -> Option<usize> {
+    let mut code = [0u8; 5];
+    host::os::read_memory(at, &mut code).then(|| call_target(at, code)).flatten()
+}
+
+fn executable(at: usize, len: usize) -> bool {
+    host::sys::query(at).is_some_and(|r| {
+        r.committed && r.protect & 0x100 == 0 && r.protect & 0xf0 != 0
+            && r.base <= at && at.checked_add(len).is_some_and(|end| r.base.checked_add(r.size).is_some_and(|limit| end <= limit))
+    })
+}
+
+pub fn pengvin_chained() -> bool {
+    PENGVIN_AGGREGATOR.load(Ordering::Acquire) != 0
+}
+
+/// Redirect the two look sites only after recognizing the exact host trampoline.
+/// Returns Ok(false) when both calls are stock, leaving installation to the normal path.
+/// Any other host modification is refused rather than overwritten.
+/// # Safety
+/// `base..base+size` is the mapped, supported title; called once during control startup.
+pub unsafe fn install_pengvin_look(base: usize, size: usize) -> Result<bool, alloc::string::String> {
+    use alloc::string::String;
+    let bad = |why: &str| String::from(why);
+    if !host::native::on() { return Ok(false); }
+    if LOOK_PULL_CALLS.iter().any(|&site| site as usize + 5 > size) {
+        return Err(bad("PengVIn look site outside the supported image"));
+    }
+    let sites = LOOK_PULL_CALLS.map(|rva| base + rva as usize);
+    let stock = base + LOOK_PULL as usize;
+    let first = read_call(sites[0]).ok_or_else(|| bad("PengVIn first-person look is not a readable call"))?;
+    let second = read_call(sites[1]).ok_or_else(|| bad("PengVIn orbit look is not a readable call"))?;
+    if first == stock && second == stock { return Ok(false); }
+    if first != stock { return Err(bad("PengVIn first-person look has an unknown hook")); }
+    // The host's wrapper invokes the stock aggregator directly. Refuse an additional unknown
+    // hook on that original function as it could otherwise process the mouse twice.
+    let mut head = [0u8; LOOK_HEAD.len() + LOOK_NEXT.len()];
+    if !host::os::read_memory(stock, &mut head) || head[..LOOK_HEAD.len()] != LOOK_HEAD || head[LOOK_HEAD.len()..] != LOOK_NEXT {
+        return Err(bad("PengVIn stock look function differs"));
+    }
+    let mut code = [0u8; PENGVIN_AGGREGATOR_BYTES];
+    if !executable(second, code.len()) || !host::os::read_memory(second, &mut code) {
+        return Err(bad("PengVIn orbit aggregator is not readable executable code"));
+    }
+    let cb = pengvin_aggregator_callback(&code, stock).ok_or_else(|| bad("PengVIn orbit aggregator wrapper does not match known 0.3.3 source"))?;
+    if !executable(cb, 1) || cb == second {
+        return Err(bad("PengVIn aggregator callback is not executable"));
+    }
+    // Both replacement branches must be available before either call changes.
+    let replacements = [look_pull as *const () as usize, look_pull_pengvin as *const () as usize];
+    let to0 = host::hook::reach(base, sites[0], replacements[0]).ok_or_else(|| bad("cannot reach first-person look replacement"))?;
+    let to1 = host::hook::reach(base, sites[1], replacements[1]).ok_or_else(|| bad("cannot reach PengVIn look replacement"))?;
+    if read_call(sites[0]) != Some(first) || read_call(sites[1]) != Some(second) {
+        return Err(bad("look sites changed during setup"));
+    }
+    PENGVIN_AGGREGATOR.store(second, Ordering::Release);
+    if !host::hooks::write_branch(sites[0], to0, 0xe8) {
+        PENGVIN_AGGREGATOR.store(0, Ordering::Release);
+        return Err(bad("cannot redirect first-person look"));
+    }
+    if !host::hooks::write_branch(sites[1], to1, 0xe8) {
+        let restored = host::hooks::write_branch(sites[0], first, 0xe8);
+        return Err(bad(if restored { "cannot redirect PengVIn look; restored first-person call" } else { "cannot redirect PengVIn look; first-person wrapper left forwarding stock call" }));
+    }
+    Ok(true)
 }
 
 
@@ -744,20 +836,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn native_look_respects_zoom_scale() {
-        let (stock, _) = crate::config::Config::parse("");
-        let (off, notes) = crate::config::Config::parse("[mouse]\nzoom_scale = false\n");
-        assert!(notes.is_empty());
-        for factor in [0.02, 0.25, 0.5, 1.0, 2.0] {
-            assert_eq!(native_zoom(stock.mouse.zoom_scale, factor), factor);
-            assert_eq!(native_zoom(off.mouse.zoom_scale, factor), 1.0);
-        }
-        for invalid in [0.0, -1.0, 2.01, f32::INFINITY, f32::NAN] {
-            assert_eq!(native_zoom(true, invalid), 1.0);
-        }
-    }
-
-    #[test]
     fn atomic_pair_accumulates_and_drains_signed_deltas_without_carry_leak() {
         let pair = AtomicPair::new();
         pair.add(-1, 5);
@@ -785,5 +863,41 @@ mod tests {
         assert!(share_latched(0x1000, 0x2000, 12_000, 1000, 1000));
         assert!(!share_latched(0x1000, 0x2000, 50_000, 1000, 1000));
         assert!(!share_latched(0x1000, 0x2000, 12_000, 1000, 1016));
+    }
+}
+
+#[cfg(test)]
+mod pengvin_look_tests {
+    use super::*;
+    fn stub(stock: usize, callback: usize) -> [u8; PENGVIN_AGGREGATOR_BYTES] {
+        let mut bytes = [0; PENGVIN_AGGREGATOR_BYTES];
+        bytes[..10].copy_from_slice(&[0x53, 0x48, 0x89, 0xcb, 0x48, 0x83, 0xec, 0x20, 0x48, 0xb8]);
+        bytes[10..18].copy_from_slice(&(stock as u64).to_le_bytes());
+        bytes[18..25].copy_from_slice(&[0xff, 0xd0, 0x48, 0x89, 0xd9, 0x48, 0xb8]);
+        bytes[25..33].copy_from_slice(&(callback as u64).to_le_bytes());
+        bytes[33..].copy_from_slice(&[0xff, 0xd0, 0x48, 0x83, 0xc4, 0x20, 0x5b, 0xc3]);
+        bytes
+    }
+    #[test]
+    fn accepts_only_exact_pengvin_trampoline_with_matching_stock_target() {
+        let stock = 0x140e4e3d0;
+        let callback = 0x556655441100;
+        let good = stub(stock, callback);
+        assert_eq!(pengvin_aggregator_callback(&good, stock), Some(callback));
+        assert_eq!(pengvin_aggregator_callback(&good, stock + 1), None);
+        assert_eq!(pengvin_aggregator_callback(&stub(stock, stock), stock), None);
+        assert_eq!(pengvin_aggregator_callback(&stub(stock, 0), stock), None);
+        for i in (0..10).chain(18..25).chain(33..41) {
+            let mut corrupted = good;
+            corrupted[i] ^= 1;
+            assert_eq!(pengvin_aggregator_callback(&corrupted, stock), None, "byte {i}");
+        }
+    }
+    #[test]
+    fn reads_forward_and_backward_relative_calls_without_wrapping() {
+        assert_eq!(call_target(0x1000, [0xe8, 0x20, 0, 0, 0]), Some(0x1025));
+        assert_eq!(call_target(0x1000, [0xe8, 0xe0, 0xff, 0xff, 0xff]), Some(0xfe5));
+        assert_eq!(call_target(0x1000, [0xe9, 0, 0, 0, 0]), None);
+        assert_eq!(call_target(0, [0xe8, 0, 0, 0, 0x80]), None);
     }
 }

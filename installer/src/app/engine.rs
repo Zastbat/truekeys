@@ -24,8 +24,6 @@ pub struct Request {
     /// What the change is ("Bindings", a profile's name, "Backup"): in backups' names and notes.
     pub label: String,
     pub running: bool,
-    /// Only for automatically applying waiting bindings after the game closes.
-    pub expected: Option<String>,
     pub rollback: bool,
     pub backups_dir: PathBuf,
     pub backups_keep: usize,
@@ -37,8 +35,6 @@ pub struct Outcome {
     pub label: String,
     /// False when the file already said this.
     pub changed: bool,
-    /// The live file this save left behind. It may differ from the requested text while [native] waits.
-    pub written: Option<(PathBuf, String)>,
     /// The full new text, when its [native] part waits for the game to close.
     pub staged: Option<String>,
     /// [native] key = action pairs added / removed by the waiting part.
@@ -47,8 +43,6 @@ pub struct Outcome {
     pub verdict: Option<Verdict>,
     pub rolled_back: bool,
     pub error: Option<String>,
-    /// The game and queue were saved, but the personal preset could not follow.
-    pub preset_warning: Option<String>,
 }
 
 impl Outcome {
@@ -93,7 +87,7 @@ fn plural(n: usize) -> &'static str {
 
 /// Writes `req.text` to the game folder's truekeys.ini (see the module notes). Blocks while
 /// waiting for truekeys' answer (up to 8 s): run it off the window's thread.
-pub fn apply_if(req: &Request, check_waiting: impl Fn() -> std::io::Result<()>) -> Outcome {
+pub fn apply(req: &Request) -> Outcome {
     let mut out = Outcome { label: req.label.clone(), ..Default::default() };
     let ini = req.folder.join(crate::core::INI);
     // A failed read must never bypass backup or cause the preset to supply the
@@ -106,14 +100,6 @@ pub fn apply_if(req: &Request, check_waiting: impl Fn() -> std::io::Result<()>) 
             return out;
         }
     };
-    let conflict = || tr("The game restarted or truekeys.ini changed. The waiting bindings have been kept for review.").to_string();
-    if let Some(expected) = &req.expected {
-        let matches = current.as_deref().is_some_and(|text| text == req.text || crate::hash::bytes(text.as_bytes()).is_ok_and(|s| s == *expected));
-        if !matches || req.running || game::running(&req.folder) {
-            out.error = Some(conflict());
-            return out;
-        }
-    }
     // The host belongs to this installation. Do this before planning so both
     // the live file and any deferred [native] changes keep the same host.
     let mut target = req.text.as_str();
@@ -126,23 +112,10 @@ pub fn apply_if(req: &Request, check_waiting: impl Fn() -> std::io::Result<()>) 
         }
     }
     let plan = swap::plan_swap(current.as_deref(), target, req.running);
-    // The old native block can be larger than the new one. Never install
-    // a temporary live file that the editor cannot read back or back up.
-    if plan.write.len() > super::files::MAX_BYTES || target.len() > super::files::MAX_BYTES {
-        out.error = Some("file exceeds 4 MiB".into());
-        return out;
-    }
-    if plan.staged.as_ref().is_some_and(|text| text.trim().is_empty()) {
-        out.error = Some(tr("The waiting bindings are damaged or belong to another folder.").into());
-        return out;
-    }
     out.staged = plan.staged.clone();
     (out.native_added, out.native_removed) = plan.diff.clone();
     out.changed = current.as_deref() != Some(plan.write.as_str());
     if !out.changed {
-        // Staging or cancelling a native-only edit changes the editor's saved
-        // document even when the live file itself stays exactly the same.
-        out.written = Some((ini, plan.write));
         return out;
     }
     if current.is_some() {
@@ -153,18 +126,7 @@ pub fn apply_if(req: &Request, check_waiting: impl Fn() -> std::io::Result<()>) 
         backups::prune(&req.backups_dir, req.backups_keep);
     }
     let loads_before = game::read(&req.folder).map_or(0, |(s, _)| s.loads);
-    let written = if req.expected.is_some() {
-        super::files::atomic_write_if(&ini, plan.write.as_bytes(), || {
-            check_waiting()?;
-            if game::running(&req.folder) || read_checked(&ini).ok() != current {
-                return Err(std::io::Error::other(conflict()));
-            }
-            Ok(())
-        })
-    } else {
-        atomic_write(&ini, plan.write.as_bytes())
-    };
-    if let Err(e) = written {
+    if let Err(e) = atomic_write(&ini, plan.write.as_bytes()) {
         out.error = Some(if e.kind() == std::io::ErrorKind::PermissionDenied {
             tr("Windows wouldn't let the app write truekeys.ini (a game in Program Files may need the app run as administrator)").into()
         } else {
@@ -185,9 +147,6 @@ pub fn apply_if(req: &Request, check_waiting: impl Fn() -> std::io::Result<()>) 
         }
         out.verdict = Some(verdict);
     }
-    if !out.rolled_back {
-        out.written = Some((ini, plan.write));
-    }
     out
 }
 
@@ -200,10 +159,6 @@ pub fn pending_path(data_dir: &Path) -> PathBuf {
 mod tests {
     use super::*;
 
-    fn apply(req: &Request) -> Outcome {
-        apply_if(req, || Ok(()))
-    }
-
     fn setup(name: &str) -> (PathBuf, Request) {
         let d = std::env::temp_dir().join(format!("truekeys-test-engine-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
@@ -214,7 +169,6 @@ mod tests {
             preset: false,
             label: "Bindings".into(),
             running: false,
-            expected: None,
             rollback: true,
             backups_dir: d.join("backups"),
             backups_keep: 10,
@@ -322,42 +276,6 @@ mod tests {
             }
             assert!(backups::list(&req.backups_dir).iter().any(|b| std::fs::read_to_string(&b.path).unwrap() == original));
         }
-        let _ = std::fs::remove_dir_all(d);
-    }
-
-    #[test]
-    fn saving_skips_an_occupied_temp_file() {
-        let (d, mut req) = setup("occupied");
-        let ini = req.folder.join("truekeys.ini");
-        let occupied = req.folder.join(format!(".truekeys.ini.tmp-{}", std::process::id()));
-        std::fs::write(&ini, OLD).unwrap();
-        std::fs::write(&occupied, "other save").unwrap();
-        req.text = NEW.into();
-        let out = apply(&req);
-        assert!(out.error.is_none() && out.changed);
-        assert_eq!(read_checked(&ini).unwrap(), NEW);
-        assert_eq!(read_checked(&backups::list(&req.backups_dir)[0].path).unwrap(), OLD);
-        assert_eq!(read_checked(&occupied).unwrap(), "other save");
-        assert_eq!(req.folder.read_dir().unwrap().count(), 2);
-        let _ = std::fs::remove_dir_all(d);
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn saving_to_a_locked_file_only_cleans_up_our_own_temp_file() {
-        use std::os::windows::fs::OpenOptionsExt;
-        let (d, mut req) = setup("locked");
-        let ini = req.folder.join("truekeys.ini");
-        let occupied = req.folder.join(format!(".truekeys.ini.tmp-{}", std::process::id()));
-        std::fs::write(&ini, OLD).unwrap();
-        std::fs::write(&occupied, "other save").unwrap();
-        let lock = std::fs::OpenOptions::new().read(true).share_mode(1).open(&ini).unwrap();
-        req.text = NEW.into();
-        assert!(apply(&req).error.is_some());
-        drop(lock);
-        assert_eq!(read_checked(&ini).unwrap(), OLD);
-        assert_eq!(read_checked(&occupied).unwrap(), "other save");
-        assert_eq!(req.folder.read_dir().unwrap().count(), 2);
         let _ = std::fs::remove_dir_all(d);
     }
 

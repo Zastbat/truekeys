@@ -1,16 +1,6 @@
 // Partial Brazilian Portuguese localization. Leave untranslated strings in English.
 pub(super) fn text(en: &str) -> &str {
     match en {
-        "The waiting bindings are damaged or belong to another folder." => "As atribuições pendentes estão danificadas ou pertencem a outra pasta.",
-        "Finish saving or undo your changes in Bindings before switching folders." => "Conclua o salvamento ou desfaça as alterações em Controles antes de trocar de pasta.",
-        "The preset no longer matches and was deselected. Review your bindings before saving again." => "A predefinição não corresponde mais ao arquivo e foi desmarcada. Confira os controles antes de salvar novamente.",
-        "Another window changed the app settings." => "Outra janela alterou as configurações do aplicativo.",
-        "The preset changed outside the app." => "A predefinição foi alterada fora do aplicativo.",
-        "The waiting bindings changed outside the app." => "As atribuições pendentes foram alteradas fora do aplicativo.",
-        "The game restarted or truekeys.ini changed. The waiting bindings have been kept for review." => "O jogo reiniciou ou o truekeys.ini foi alterado. As atribuições pendentes foram mantidas para revisão.",
-        "Open for review" => "Abrir para revisar",
-        "The waiting bindings were not applied. Review them before saving to this file." => "As atribuições pendentes não foram aplicadas. Revise-as antes de salvar neste arquivo.",
-        "An older pending.ini has no recorded game folder. Check the destination before saving." => "O pending.ini de uma versão anterior não identifica a pasta do jogo. Confira o destino antes de salvar.",
         " It is set up for PengVIn and VODKA too." => " Também está configurado para PengVIn e VODKA.",
         " It is set up for PengVIn too." => " Também está configurado para PengVIn.",
         " It is set up for VODKA too." => " Também está configurado para VODKA.",
@@ -53,9 +43,6 @@ pub(super) fn text(en: &str) -> &str {
         "Aiming" => "Mirando",
         "Aims down the sight (L3 while aiming)." => "Usa a mira da arma (L3 ao mirar).",
         "Aims the weapon (LT)." => "Mira com a arma.",
-        "Use the numpad" => "Usar teclado numérico",
-        "Use IJKL" => "Usar IJKL",
-        "Only this aircraft. I/K for pitch, J/L for roll." => "Só para esta aeronave. I/K para arfagem e J/L para rolagem.",
         "Aircraft pitch down" => "Baixar o nariz da aeronave",
         "Aircraft pitch up" => "Levantar o nariz da aeronave",
         "Aircraft roll left" => "Inclinar a aeronave para a esquerda",
@@ -162,8 +149,6 @@ pub(super) fn text(en: &str) -> &str {
         "Game menu stick right" => "Menu do jogo • analógico para a direita",
         "Game menu stick up" => "Menu do jogo • analógico para cima",
         "Game menu tab left (alt)" => "Menu do jogo • aba à esquerda (alternativa)",
-        "Waiting for game" => "Aguardando o jogo",
-        "Waiting for game updates. This can happen during loading." => "Aguardando atualizações do jogo. Isso pode acontecer durante o carregamento.",
         "Game running" => "Jogo em execução",
         "Gets in the nearest vehicle (the pad's Y)." => "Entra no veículo mais próximo.",
         "Give this key another action here" => "Adicionar outra ação a esta tecla aqui",
@@ -447,11 +432,6 @@ pub(super) fn text(en: &str) -> &str {
         "Shove" => "Empurrar",
         "Show" => "Mostrar",
         "Show the issues" => "Mostrar problemas",
-        "Follow game" => "Acompanhar jogo",
-        "Highlight keys" => "Destacar teclas",
-        "Includes unbound keys while the game has focus." => "Inclui teclas sem ação atribuída enquanto o jogo está em foco.",
-        "Live" => "Ao vivo",
-        "Show the US Dvorak keyboard diagram" => "Mostrar diagrama do teclado Dvorak dos EUA",
         "Show the numpad" => "Mostrar teclado numérico",
         "Show unnamed and unusable actions" => "Mostrar ações sem nome e indisponíveis",
         "Skip sequence" => "Pular sequência",
@@ -564,7 +544,6 @@ pub(super) fn text(en: &str) -> &str {
         "Vehicle brake" => "Frear o veículo",
         "Vehicle callout" => "Chamar do veículo",
         "Vehicle duck" => "Abaixar-se no veículo",
-        "Vehicle exit" => "Sair do veículo",
         "Vehicle handbrake" => "Freio de mão",
         "Vehicle headlight next" => "Alternar faróis",
         "Vehicle horn" => "Buzina",
@@ -705,8 +684,6 @@ pub(super) fn text(en: &str) -> &str {
 // Keep the English format arguments explicit. The UI can add a new diagnostic
 // before it has a translation, in which case it stays readable in English.
 macro_rules! pt_format {
-    ("Couldn't read the waiting bindings ({e}).") => { "Falha ao ler as atribuições pendentes ({e})." };
-    ("Couldn't save the waiting bindings ({e}).") => { "Falha ao salvar as atribuições pendentes ({e})." };
     (" Not a truekeys preset: {}.") => { " Arquivo de predefinição inválido para o truekeys. {}." };
     (" truekeys reported {} problem line{}.") => { " O truekeys encontrou {} linha{} com problemas." };
     ("Acts as {}") => { "Funciona como {}" };
@@ -800,7 +777,6 @@ macro_rules! pt_format {
     ("line {}: unknown key \"{}\" (the game skips this line)") => { "linha {} com tecla desconhecida \"{}\". O jogo ignora essa linha" };
     ("line {}: {e} (the game skips this word)") => { "linha {} com erro {e}. O jogo ignora esse termo" };
     ("making {}: {e}") => { "erro ao criar {}. {e}" };
-    ("Check {num} and {letter}. A key is in use or the flight controls were customized. Nothing changed.") => { "Confira {num} e {letter}. Uma tecla está em uso ou os controles de voo foram personalizados. Nada foi alterado." };
     ("no [{name}] section") => { "seção [{name}] ausente" };
     ("no [{section}] section in this file") => { "a seção [{section}] não existe neste arquivo" };
     ("no preset {id}") => { "predefinição {id} ausente" };
@@ -819,7 +795,6 @@ macro_rules! pt_format {
     ("the new key for {} (now {})") => { "a nova tecla para {} (atualmente {})" };
     ("this file has no [{own}] section") => { "este arquivo não tem a seção [{own}]" };
     ("toggle: does not combine with tap:/short:/hold: ({word})") => { "toggle: não combina com tap:/short:/hold: ({word})" };
-    ("Update truekeys to restore the matching key icons ({game}).{pengvin}") => { "Atualize o truekeys para restaurar os ícones de teclas correspondentes ({game}).{pengvin}" };
     ("truekeys is installed and up to date ({game}).{pengvin}") => { "O truekeys está instalado e atualizado ({game}).{pengvin}" };
     ("unknown action {name}") => { "ação desconhecida {name}" };
     ("unknown group @{g}") => { "grupo desconhecido @{g}" };

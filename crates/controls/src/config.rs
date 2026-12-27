@@ -33,10 +33,9 @@
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-#[path = "key_codes.rs"]
-pub(crate) mod key_codes;
-use key_codes::KEYS;
-pub use key_codes::{key_code, WHEEL_UP, WHEEL_DOWN};
+/// Mouse wheel notches, after the virtual keys.
+pub const WHEEL_UP: u16 = 0x100;
+pub const WHEEL_DOWN: u16 = 0x101;
 
 /// Pad inputs for `pad:` targets.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -165,31 +164,6 @@ pub struct Mouse {
     pub menu_pointer_speed: f32,
     /// Relative phone navigation. 0 keeps keyboard/wheel navigation only (clicks and wheel still use `[menu]`).
     pub phone_navigation_sensitivity: f32,
-    /// The phone's wheel: how hard a notch pushes a page's scroll (phone_scroll.rs); 0 always
-    /// steps up / down instead.
-    pub phone_scroll_strength: f32,
-    /// The arcade shooting games' aim (arcade.rs), on top of `wheel_sensitivity`.
-    pub arcade_aim_sensitivity: f32,
-    /// The hunter's crosshair: false the speed curve, true linear past `arcade_aim_deadzone`
-    /// (`arcade_aim_mode = speed | position`, arcade.rs `Shape`).
-    pub arcade_aim_position: bool,
-    /// The deflection where the arcade crosshair starts to move (position mode).
-    pub arcade_aim_deadzone: f32,
-    /// About how long (ms) the position crosshair takes to catch up with the mouse (16..250; a
-    /// value of 1..8 is read as that many 60 fps frames, as the setting first was).
-    pub arcade_aim_smoothing: u64,
-    /// A twin-stick game that shoots on ATTACK (Street Trash 3): while the fire key is held the
-    /// stick turns this many degrees one way and back on alternate frames, so the game keeps
-    /// shooting (0: held as it is).
-    pub arcade_stick_wobble: f32,
-    /// The twinshooter's aim: false the twin-stick right stick, true the hunter's crosshair
-    /// (`arcade_twinshooter = stick | crosshair`).
-    pub arcade_twinshooter_crosshair: bool,
-    /// The key that pushes a twin-stick game's right stick (shoots) while held; None: pushed
-    /// whenever it has a direction.
-    pub arcade_fire_key: Option<u16>,
-    /// Log the arcade aim's values (twice a second) and what the game reads.
-    pub arcade_aim_log: bool,
     /// Vehicles: the follow camera's auto-center (camera.rs): 0 on (the game's), 1 off, 2 auto
     /// (held for a moment after the mouse moves).
     pub vehicle_auto_center: u8,
@@ -213,15 +187,6 @@ impl Default for Mouse {
             confine_cursor: true,
             menu_pointer_speed: 1.0,
             phone_navigation_sensitivity: 0.0,
-            phone_scroll_strength: 1.0,
-            arcade_aim_sensitivity: 1.0,
-            arcade_aim_position: true,
-            arcade_aim_deadzone: 0.12,
-            arcade_aim_smoothing: 35,
-            arcade_stick_wobble: 1.0,
-            arcade_twinshooter_crosshair: false,
-            arcade_fire_key: Some(0x01),
-            arcade_aim_log: false,
             vehicle_auto_center: 1,
         }
     }
@@ -336,6 +301,81 @@ const PAD: &[(&str, Pad)] = &[
     ("RS_RIGHT", Pad::RightStick(1.0, 0.0)),
 ];
 
+/// Key names (case does not matter) besides single letters/digits and F1-F24.
+const KEYS: &[(&str, u16)] = &[
+    ("Mouse1", 0x01),
+    ("Mouse2", 0x02),
+    ("Mouse3", 0x04),
+    ("Mouse4", 0x05),
+    ("Mouse5", 0x06),
+    ("WheelUp", WHEEL_UP),
+    ("WheelDown", WHEEL_DOWN),
+    ("Backspace", 0x08),
+    ("Tab", 0x09),
+    ("Enter", 0x0D),
+    ("Pause", 0x13),
+    ("CapsLock", 0x14),
+    ("Esc", 0x1B),
+    ("Escape", 0x1B),
+    ("Space", 0x20),
+    ("PageUp", 0x21),
+    ("PageDown", 0x22),
+    ("End", 0x23),
+    ("Home", 0x24),
+    ("Left", 0x25),
+    ("Up", 0x26),
+    ("Right", 0x27),
+    ("Down", 0x28),
+    ("Insert", 0x2D),
+    ("Delete", 0x2E),
+    ("Num0", 0x60),
+    ("Num1", 0x61),
+    ("Num2", 0x62),
+    ("Num3", 0x63),
+    ("Num4", 0x64),
+    ("Num5", 0x65),
+    ("Num6", 0x66),
+    ("Num7", 0x67),
+    ("Num8", 0x68),
+    ("Num9", 0x69),
+    ("NumMul", 0x6A),
+    ("NumAdd", 0x6B),
+    ("NumSub", 0x6D),
+    ("NumDecimal", 0x6E),
+    ("NumDiv", 0x6F),
+    ("LShift", 0xA0),
+    ("RShift", 0xA1),
+    ("LCtrl", 0xA2),
+    ("RCtrl", 0xA3),
+    ("LAlt", 0xA4),
+    ("RAlt", 0xA5),
+    ("Semicolon", 0xBA),
+    ("Equals", 0xBB),
+    ("Comma", 0xBC),
+    ("Minus", 0xBD),
+    ("Period", 0xBE),
+    ("Slash", 0xBF),
+    ("Grave", 0xC0),
+    ("LBracket", 0xDB),
+    ("Backslash", 0xDC),
+    ("RBracket", 0xDD),
+    ("Quote", 0xDE),
+];
+
+pub fn key_code(name: &str) -> Option<u16> {
+    let name = name.trim();
+    let b = name.as_bytes();
+    if b.len() == 1 && b[0].is_ascii_alphanumeric() {
+        return Some(u16::from(b[0].to_ascii_uppercase()));
+    }
+    if let Some(n) = name.strip_prefix(['F', 'f']).and_then(|n| n.parse::<u16>().ok()) {
+        if (1..=24).contains(&n) {
+            return Some(0x6F + n);
+        }
+    }
+    KEYS.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|&(_, c)| c)
+}
+
 pub fn key_name(code: u16) -> String {
     match code {
         0x30..=0x39 | 0x41..=0x5A => String::from(char::from(code as u8)),
@@ -346,7 +386,7 @@ pub fn key_name(code: u16) -> String {
 
 /// Mouse buttons (read from the OS, not the game's keyboard table).
 pub fn is_mouse_button(code: u16) -> bool {
-    key_codes::MOUSE_BUTTONS.contains(&code)
+    matches!(code, 0x01 | 0x02 | 0x04 | 0x05 | 0x06)
 }
 
 fn parse_target(word: &str, groups: &[(String, Vec<Target>)], out: &mut Vec<Target>) -> Result<(), String> {
@@ -793,31 +833,6 @@ impl Config {
             "confine_cursor" => m.confine_cursor = flag()?,
             "menu_pointer_speed" => m.menu_pointer_speed = num(0.05, 10.0)?,
             "phone_navigation_sensitivity" => m.phone_navigation_sensitivity = num(0.0, 4.0)?,
-            "phone_scroll_strength" => m.phone_scroll_strength = num(0.0, 1.0)?,
-            "arcade_aim_sensitivity" => m.arcade_aim_sensitivity = num(0.05, 10.0)?,
-            "arcade_aim_mode" => {
-                m.arcade_aim_position = match value.to_ascii_lowercase().as_str() {
-                    "speed" => false,
-                    "position" => true,
-                    _ => return Err(alloc::format!("{key}: expected speed or position")),
-                }
-            }
-            "arcade_aim_deadzone" => m.arcade_aim_deadzone = num(0.0, 0.5)?,
-            "arcade_stick_wobble" => m.arcade_stick_wobble = num(0.0, 10.0)?,
-            "arcade_aim_smoothing" => {
-                let v = num(1.0, 250.0)?;
-                m.arcade_aim_smoothing = if v <= 8.0 { (v * 16.7 + 0.5) as u64 } else { (v as u64).max(16) };
-            }
-            "arcade_twinshooter" => {
-                m.arcade_twinshooter_crosshair = match value.to_ascii_lowercase().as_str() {
-                    "stick" => false,
-                    "crosshair" => true,
-                    _ => return Err(alloc::format!("{key}: expected stick or crosshair")),
-                }
-            }
-            "arcade_fire_key" if value.is_empty() => m.arcade_fire_key = None,
-            "arcade_fire_key" => m.arcade_fire_key = Some(key_code(value).ok_or_else(|| alloc::format!("unknown key {value}"))?),
-            "arcade_aim_log" => m.arcade_aim_log = flag()?,
             "zoom_scale" => m.zoom_scale = flag()?,
             "vehicle_auto_center" => {
                 m.vehicle_auto_center = match value.to_ascii_lowercase().as_str() {
@@ -1061,7 +1076,6 @@ impl Config {
         if let Some(p) = self.pressure_key {
             v.push(p);
         }
-        v.extend(self.mouse.arcade_fire_key);
         v.extend(self.keybind.iter().map(|(_, c)| *c));
         v.sort_unstable();
         v.dedup();
@@ -1463,35 +1477,6 @@ WheelUp = SNIPER_ZOOM_IN_SECONDARY
     }
 
     #[test]
-    fn grapple_release_is_separate_from_grab_and_other_controls() {
-        let (cfg, notes) = Config::parse(include_str!("../../../config/truekeys.ini"));
-        assert!(notes.is_empty(), "{notes:?}");
-        let bindings = |name: &str| cfg.keybind.iter().filter_map(|(n, k)| (n == name).then_some(*k)).collect::<Vec<_>>();
-        let grab = bindings("MELEE_GRAPPLE");
-        let release = bindings("MELEE_GRAPPLE_RELEASE");
-        assert_eq!(grab, [key_code("R").unwrap()]);
-        assert_eq!(release, [key_code("J").unwrap()]);
-        for name in ["MELEE_GRAPPLE_HOLD_ON", "MELEE_GRAPPLE_AUTO_GRAB", "RELOAD"] {
-            assert_eq!(bindings(name), grab);
-        }
-        assert_eq!(cfg.keybind.iter().filter(|(_, k)| *k == release[0]).count(), 1);
-        // A different state (such as Photo Studio) can use the same
-        // physical key. It must be free in the layers where we grapple.
-        for aim in [false, true] {
-            let foot = cfg.chain("foot", aim);
-            assert!(cfg.lookup(&foot, release[0]).is_none());
-            let melee = cfg.with_layer(foot, "melee");
-            assert!(cfg.lookup(&melee, release[0]).is_none());
-        }
-        for section in &cfg.sections {
-            for (_, targets) in &section.binds {
-                assert!(!targets.iter().any(|t| matches!(t.what, What::Key(k) if k == release[0])));
-                assert!(!targets.iter().any(|t| matches!(&t.what, What::Action(a, _, _) if a == "MELEE_GRAPPLE_RELEASE")));
-            }
-        }
-    }
-
-    #[test]
     fn r_also_melees_on_foot() {
         // Doors and objects: R presses the punches' native key F23 too (on foot and aiming, which
         // falls through to [foot]); vehicles keep R as it was.
@@ -1589,36 +1574,12 @@ WheelUp = SNIPER_ZOOM_IN_SECONDARY
 
     #[test]
     fn new_mouse_settings_parse() {
-        let (c, notes) = Config::parse("[mouse]\nvertical_sensitivity = 0.8\nno_coast = on\nmenu_hover = off\nmenu_click_on_item = false\nmenu_pointer_speed = 2\nphone_navigation_sensitivity = 0.33\narcade_aim_sensitivity = 1.5\n");
+        let (c, notes) = Config::parse("[mouse]\nvertical_sensitivity = 0.8\nno_coast = on\nmenu_hover = off\nmenu_click_on_item = false\nmenu_pointer_speed = 2\nphone_navigation_sensitivity = 0.33\n");
         assert!(notes.is_empty(), "{notes:?}");
         assert_eq!(c.mouse.vertical_sensitivity, 0.8);
         assert!(c.mouse.no_coast && !c.mouse.menu_hover && !c.mouse.menu_click_on_item);
         assert_eq!(c.mouse.menu_pointer_speed, 2.0);
         assert_eq!(c.mouse.phone_navigation_sensitivity, 0.33);
-        assert_eq!(c.mouse.arcade_aim_sensitivity, 1.5);
-        // The arcade aim sensitivity defaults to 1.0 when the ini doesn't name it.
-        let (c, notes) = Config::parse("[mouse]\n");
-        assert!(notes.is_empty(), "{notes:?}");
-        assert_eq!(c.mouse.arcade_aim_sensitivity, 1.0);
-        assert!(c.mouse.arcade_aim_position && !c.mouse.arcade_twinshooter_crosshair && !c.mouse.arcade_aim_log);
-        assert_eq!(c.mouse.arcade_fire_key, Some(0x01));
-        let (c, notes) = Config::parse("[mouse]\narcade_aim_mode = position\narcade_aim_deadzone = 0.2\narcade_twinshooter = crosshair\narcade_fire_key =\narcade_aim_log = on\n");
-        assert!(notes.is_empty(), "{notes:?}");
-        assert!(c.mouse.arcade_aim_position && c.mouse.arcade_twinshooter_crosshair && c.mouse.arcade_aim_log);
-        assert_eq!(c.mouse.arcade_aim_deadzone, 0.2);
-        assert_eq!(c.mouse.arcade_aim_smoothing, 35);
-        assert_eq!(c.mouse.arcade_stick_wobble, 1.0);
-        assert_eq!(c.mouse.arcade_fire_key, None);
-        let (c, _) = Config::parse("[mouse]\narcade_aim_smoothing = 3\n");
-        assert_eq!(c.mouse.arcade_aim_smoothing, 50); // frames, as first written
-        let (c, _) = Config::parse("[mouse]\narcade_aim_smoothing = 90\n");
-        assert_eq!(c.mouse.arcade_aim_smoothing, 90);
-        let (c, _) = Config::parse("[mouse]\narcade_fire_key = Mouse2\n");
-        assert_eq!(c.mouse.arcade_fire_key, Some(0x02));
-        let (c, _) = Config::parse("[mouse]\narcade_fire_key = F6\n");
-        assert!(c.keys().contains(&key_code("F6").unwrap()));
-        let (_, notes) = Config::parse("[mouse]\narcade_aim_mode = fast\n");
-        assert_eq!(notes.len(), 1, "{notes:?}");
     }
 
     #[test]
